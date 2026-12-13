@@ -1,0 +1,51 @@
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: #f4f6f8;
+  color: #1f2933;
+}
+
+.app { max-width: 720px; margin: 0 auto; padding: 12px; }
+
+header { margin-bottom: 12px; }
+header h1 { margin: 0 0 8px; font-size: 1.4rem; }
+header label { display: block; font-size: 0.85rem; }
+select { width: 100%; padding: 10px; margin-top: 4px; font-size: 1rem; }
+
+nav { display: flex; gap: 8px; margin-bottom: 12px; }
+nav button { flex: 1; }
+nav button.active { background: #0b5fa5; color: white; }
+
+button {
+  padding: 10px 14px; font-size: 1rem; border: 1px solid #0b5fa5;
+  background: white; color: #0b5fa5; border-radius: 8px; cursor: pointer;
+}
+button:disabled { opacity: 0.4; cursor: not-allowed; }
+button.danger { border-color: #c0392b; color: #c0392b; }
+
+.card {
+  background: white; border-radius: 10px; padding: 12px; margin-top: 10px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+.row { display: flex; gap: 8px; justify-content: space-between; align-items: center; margin: 6px 0; }
+
+.badge { padding: 2px 10px; border-radius: 12px; font-size: 0.8rem; background: #ddd; }
+.badge.published { background: #c8f0d2; }
+.badge.in_review { background: #fff1b8; }
+.badge.rejected { background: #f8c9c4; }
+.badge.superseded, .badge.review_required { background: #e0d4f5; }
+
+.msg { padding: 10px; border-radius: 8px; }
+.msg.ok { background: #c8f0d2; }
+.msg.bad { background: #f8c9c4; }
+
+
+label { display: block; font-size: 0.85rem; margin: 8px 0; }
+input, textarea {
+  width: 100%; padding: 10px; margin-top: 4px; font-size: 1rem;
+  border: 1px solid #b8c2cc; border-radius: 8px; font-family: inherit;
+}
+small { display: block; color: #52606d; margin: 4px 0; }
+form.card button, .card > button { margin-top: 8px; }

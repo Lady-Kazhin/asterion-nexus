@@ -1,0 +1,11 @@
+from abc import ABC, abstractmethod
+from typing import Optional
+
+
+class IAccessService(ABC):
+    """قرارداد کامپوننت Access Control (IAccessService توی دیاگرام)"""
+
+    @abstractmethod
+    def checkAccess(self, userId: str, projectId: str, action: str,
+                    documentId: Optional[str] = None) -> dict:
+        """نتیجه: granted / denied / pending همراه با دلیل"""
