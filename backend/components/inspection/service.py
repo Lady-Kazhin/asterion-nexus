@@ -6,12 +6,14 @@ from components.inspection.interface import IInspectionService
 from components.document.interface import IDocumentService
 from components.access.interface import IAccessService
 from components.integration.interface import IIntegrationService
+from typing import List
 from models import (Inspection, InspectionDownload, InspectionStep,
-                    AssignmentAuthorisation)
+                    AssignmentAuthorisation, ReportVersion, SignedReport,
+                    InspectionSubmission, SyncReview, UserAccount)
 from models.inspection import (download_version, download_certification,
                                download_site_approval, download_exception,
-                               step_certification)
-
+                               step_certification, report_version_step,
+                               sync_review_step)
 # فرض طراحی: حداکثر مدت کار آفلاین بعد از هر دانلود
 OFFLINE_DAYS = 7
 
@@ -224,3 +226,172 @@ class InspectionService(IInspectionService):
                                    "exceptionId": s.exceptionId,
                                    "downloadId": s.downloadId,
                                    "completedBy": s.completedBy} for s in steps])
+
+    
+    # ---------------- ارسال بازرسی بعد از اتصال ----------------
+    def submitInspection(self, submissionId, inspectionId, userId, downloadId,
+                         stepIds) -> dict:
+        inspection = self.db.get(Inspection, inspectionId)
+        if not inspection:
+            return self._reply("rejected", "Inspection not found")
+
+        # ۱) ارسال تکراری: همون شناسه = همون ارسال؛ چیزی دوباره ساخته نمی‌شه
+        existing = self.db.get(InspectionSubmission, submissionId)
+        if existing:
+            if existing.inspectionId != inspectionId:
+                return self._reply("rejected",
+                                   "This submission ID was used for a different inspection")
+            return self._reply("ok", "Already received; nothing was duplicated",
+                               duplicate=True, submissionStatus=existing.status,
+                               reportVersionId=existing.reportVersionId)
+
+        error = self._check_identity(userId)
+        if error:
+            return error
+        access = self.access.checkAccess(userId, inspection.projectId, "read")
+        if access["decision"] != "granted":
+            return self._reply("rejected", "No access: " + access["reason"])
+
+        # ۲) مرحله‌ها باید وجود داشته باشن، مال همین بازرسی و همین مهندس باشن
+        if not stepIds:
+            return self._reply("rejected", "There are no steps to submit")
+        steps = (self.db.query(InspectionStep)
+                 .filter(InspectionStep.stepId.in_(stepIds)).all())
+        if (len(steps) != len(set(stepIds))
+                or any(s.inspectionId != inspectionId or s.completedBy != userId
+                       for s in steps)):
+            return self._reply("rejected",
+                               "Every step must exist, belong to this inspection "
+                               "and be completed by the submitter")
+
+        # ۳) بررسی تغییرات بعد از اتصال
+        now = datetime.now()
+        reasons, affected = [], []
+        guidance_changed = False
+        assignment_changed = False
+        for s in steps:
+            basis = self.documents.checkProcedureForSite(s.versionId, inspection.siteId, now)
+            assignment = self.db.get(AssignmentAuthorisation, s.authorisationId)
+            guidance_problem = not basis["valid"]
+            assignment_problem = assignment is None or assignment.status != "active"
+            if guidance_problem:
+                guidance_changed = True
+                reasons.append("Step " + s.stepId + ": " + basis["reason"])
+            if assignment_problem:
+                assignment_changed = True
+                reasons.append("Step " + s.stepId + ": the assignment is no longer active")
+            if guidance_problem or assignment_problem:
+                affected.append(s.stepId)
+
+        # تیم دیگه‌ای همین بازرسی رو ویرایش کرده؟
+        other_team = (self.db.query(InspectionStep)
+                      .filter(InspectionStep.inspectionId == inspectionId,
+                              InspectionStep.completedBy != userId).first())
+        conflicting = other_team is not None
+        if conflicting:
+            reasons.append("Another team has also recorded steps for this inspection")
+
+        needs_review = guidance_changed or assignment_changed or conflicting
+
+        # ۴) نسخه‌ی جدید گزارش؛ به نسخه‌ی قبلی لینک می‌شه و جایگزینش نمی‌شه
+        previous = (self.db.query(ReportVersion)
+                    .filter(ReportVersion.inspectionId == inspectionId)
+                    .order_by(ReportVersion.createdAt.desc()).first())
+        report = ReportVersion(reportVersionId="RV-" + uuid.uuid4().hex[:8],
+                               inspectionId=inspectionId,
+                               derivedFromId=previous.reportVersionId if previous else None)
+        self.db.add(report)
+        self.db.flush()
+        for s in steps:
+            self.db.execute(report_version_step.insert().values(
+                reportVersionId=report.reportVersionId, stepId=s.stepId))
+
+        # ۵) ثبت ارسال، و در صورت نیاز بازبینی (مدارک اصلی دست‌نخورده می‌مونن)
+        submission = InspectionSubmission(
+            submissionId=submissionId, inspectionId=inspectionId,
+            reportVersionId=report.reportVersionId,
+            status="under_review" if needs_review else "accepted")
+        self.db.add(submission)
+        self.db.flush()
+
+        if needs_review:
+            review = SyncReview(reviewId="SR-" + uuid.uuid4().hex[:8],
+                                guidanceChanged=guidance_changed,
+                                assignmentChanged=assignment_changed,
+                                reason="; ".join(reasons),
+                                inspectionId=inspectionId, submissionId=submissionId)
+            self.db.add(review)
+            self.db.flush()
+            for stepId in affected:
+                self.db.execute(sync_review_step.insert().values(
+                    reviewId=review.reviewId, stepId=stepId))
+
+        inspection.syncStatus = "needs_review" if needs_review else "synced"
+        self.db.commit()
+        return self._reply(
+            "ok",
+            "Submission received and referred for review" if needs_review
+            else "Submission received and accepted",
+            duplicate=False, submissionStatus=submission.status,
+            reportVersionId=report.reportVersionId,
+            reviewNeeded=needs_review, issues=reasons)
+
+    # ---------------- امضای گزارش ----------------
+    def signReport(self, reportVersionId, signerId, signatureReference) -> dict:
+        report = self.db.get(ReportVersion, reportVersionId)
+        if not report:
+            return self._reply("rejected", "Report version not found")
+
+        signer = self.db.get(UserAccount, signerId)
+        if not signer or signer.role != "ClientRepresentative":
+            return self._reply("rejected",
+                               "Only the client's authorised representative can sign")
+        inspection = self.db.get(Inspection, report.inspectionId)
+        access = self.access.checkAccess(signerId, inspection.projectId, "read")
+        if access["decision"] != "granted":
+            return self._reply("rejected", "No access: " + access["reason"])
+        if not signatureReference.strip():
+            return self._reply("rejected", "A signature reference is required")
+
+        # امضای قبلی هیچ‌وقت عوض نمی‌شه
+        already = (self.db.query(SignedReport)
+                   .filter(SignedReport.reportVersionId == reportVersionId).first())
+        if already:
+            return self._reply("rejected",
+                               "This report version is already signed and cannot be changed")
+
+        self.db.add(SignedReport(signatureReference=signatureReference, immutable=True,
+                                 reportVersionId=reportVersionId, signedBy=signerId))
+        self.db.commit()
+        return self._reply("ok", "Report signed and locked",
+                           reportVersionId=reportVersionId)
+
+    # ---------------- لیست نسخه‌های گزارش ----------------
+    def getReports(self, inspectionId, userId) -> dict:
+        inspection = self.db.get(Inspection, inspectionId)
+        if not inspection:
+            return self._reply("rejected", "Inspection not found")
+        access = self.access.checkAccess(userId, inspection.projectId, "read")
+        if access["decision"] != "granted":
+            return self._reply(access["decision"], access["reason"], reports=[])
+
+        result = []
+        versions = (self.db.query(ReportVersion)
+                    .filter(ReportVersion.inspectionId == inspectionId)
+                    .order_by(ReportVersion.createdAt).all())
+        for r in versions:
+            step_ids = [row.stepId for row in self.db.execute(
+                report_version_step.select().where(
+                    report_version_step.c.reportVersionId == r.reportVersionId))]
+            signed = (self.db.query(SignedReport)
+                      .filter(SignedReport.reportVersionId == r.reportVersionId).first())
+            submission = (self.db.query(InspectionSubmission)
+                          .filter(InspectionSubmission.reportVersionId == r.reportVersionId).first())
+            result.append({
+                "reportVersionId": r.reportVersionId, "derivedFromId": r.derivedFromId,
+                "stepCount": len(step_ids), "signed": signed is not None,
+                "signedBy": signed.signedBy if signed else None,
+                "signatureReference": signed.signatureReference if signed else None,
+                "submissionId": submission.submissionId if submission else None,
+                "submissionStatus": submission.status if submission else None})
+        return self._reply("ok", "OK", reports=result)

@@ -21,3 +21,8 @@ class IIntegrationService(ABC):
     def verifyClientApproval(self, specialistId: str, projectId: str,
                              start: datetime, end: datetime) -> dict:
         """آیا کلاینت این متخصص رو برای این پروژه و بازه تأیید کرده؟"""
+
+        
+    @abstractmethod
+    def updateAssignmentStatus(self, authorisationId: str, status: str) -> dict:
+        """شبیه‌سازی پیام سیستم پروژه: مأموریت تعلیق یا دوباره فعال می‌شه"""

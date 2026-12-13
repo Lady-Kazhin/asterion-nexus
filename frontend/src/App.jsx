@@ -12,8 +12,7 @@ const USERS = [
   { userId: "u_steward", name: "Kim Steward", role: "KnowledgeSteward" },
   { userId: "u_eng", name: "Eli Engineer", role: "Engineer" },
   { userId: "u_dup", name: "Dana Duplicate", role: "Engineer" },
-];
-
+  { userId: "u_client", name: "Cleo Client", role: "ClientRepresentative" },]
 const TABS = [
   { id: "documents", label: "Documents" },
   { id: "booking", label: "Booking" },

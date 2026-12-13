@@ -2,8 +2,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 from components.integration.interface import IIntegrationService
 from models import (StaffIdentity, IdentityConflict, Certification,
-                    ClientApproval, Specialist)
-
+                    ClientApproval, Specialist, AssignmentAuthorisation)
 
 class IntegrationService(IIntegrationService):
     """سیستم‌های HR، پروژه و کلاینت رو شبیه‌سازی می‌کنه (از دیتابیس می‌خونه)"""
@@ -56,3 +55,13 @@ class IntegrationService(IIntegrationService):
         if approval:
             return {"approved": True, "approvalId": approval.approvalId}
         return {"approved": False, "approvalId": None}
+    
+    def updateAssignmentStatus(self, authorisationId: str, status: str) -> dict:
+        if status not in ("active", "suspended"):
+            return {"result": "rejected", "reason": "Status must be 'active' or 'suspended'"}
+        assignment = self.db.get(AssignmentAuthorisation, authorisationId)
+        if not assignment:
+            return {"result": "rejected", "reason": "Assignment not found"}
+        assignment.status = status
+        self.db.commit()
+        return {"result": "ok", "reason": "Assignment is now " + status}

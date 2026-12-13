@@ -24,7 +24,6 @@ function post(path, body) {
   return request(path, { method: "POST", body: JSON.stringify(body) });
 }
 
-// هر تابع یکی از آدرس‌های API سرور رو صدا می‌زنه
 export const api = {
   // ----- اسناد -----
   getVersions: (documentId, userId) =>
@@ -55,4 +54,14 @@ export const api = {
     post(`/inspections/${inspectionId}/download`, { engineerId }),
   recordStep: (inspectionId, step) =>
     post(`/inspections/${inspectionId}/steps`, step),
+  submitInspection: (inspectionId, body) =>
+    post(`/inspections/${inspectionId}/submissions`, body),
+  getReports: (inspectionId, userId) =>
+    request(`/inspections/${inspectionId}/reports?userId=${userId}`),
+  signReport: (reportVersionId, signerId, signatureReference) =>
+    post(`/inspections/reports/${reportVersionId}/sign`, { signerId, signatureReference }),
+
+  // ----- شبیه‌سازی پیام سیستم پروژه -----
+  setAssignmentStatus: (authorisationId, status) =>
+    post(`/integration/assignments/${authorisationId}/status`, { status }),
 };

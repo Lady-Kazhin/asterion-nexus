@@ -31,18 +31,21 @@ def seed():
     db.add(m.Document(documentId="D1", title="Pressure Test Procedure", projectId="P1"))
     db.commit()
 
-    # ---------- کاربران ----------
-    users = [("u_pm", "Priya Manager", "ProjectManager"),
-             ("u_eng", "Eli Engineer", "Engineer"),
-             ("u_spec1", "Sam Specialist", "Specialist"),
-             ("u_spec2", "Nora Specialist", "Specialist"),
-             ("u_steward", "Kim Steward", "KnowledgeSteward"),
-             ("u_rev", "Rae Reviewer", "DocumentReviewer"),
-             ("u_rev2", "Ray Reviewer", "DocumentReviewer"),
-             ("u_auth", "Alex Author", "Author"),
-             ("u_sup", "Sid Supervisor", "Supervisor"),
-             ("u_dup", "Dana Duplicate", "Engineer"),
-             ("u_partner", "Pat Partner", "PartnerRepresentative")]
+    # ---------- کاربران (هر ردیف: شناسه، اسم، نقش) ----------
+    users = [
+        ("u_pm", "Priya Manager", "ProjectManager"),
+        ("u_eng", "Eli Engineer", "Engineer"),
+        ("u_spec1", "Sam Specialist", "Specialist"),
+        ("u_spec2", "Nora Specialist", "Specialist"),
+        ("u_steward", "Kim Steward", "KnowledgeSteward"),
+        ("u_rev", "Rae Reviewer", "DocumentReviewer"),
+        ("u_rev2", "Ray Reviewer", "DocumentReviewer"),
+        ("u_auth", "Alex Author", "Author"),
+        ("u_sup", "Sid Supervisor", "Supervisor"),
+        ("u_dup", "Dana Duplicate", "Engineer"),
+        ("u_partner", "Pat Partner", "PartnerRepresentative"),
+        ("u_client", "Cleo Client", "ClientRepresentative"),
+    ]
     db.add_all([m.UserAccount(userId=u, name=n, role=r) for u, n, r in users])
     db.commit()
 
@@ -78,6 +81,7 @@ def seed():
     permit("u_auth", "P1", ("read", "write"))
     permit("u_rev", "P1", ("read",))
     permit("u_rev2", "P1", ("read",))
+    permit("u_client", "P1", ("read",))
     for pid in ("P1", "P2", "P3"):
         permit("u_steward", pid, ("read", "write"))
     db.commit()
@@ -127,6 +131,7 @@ def seed():
                           status="active", versionId="V-DEMO1", projectId="P3",
                           grantedBy="u_steward")])
     db.commit()
+
     # ---------- بازرسی نمونه ----------
     # مهندس u_eng یه حساب متخصص هم داره تا گواهی‌هاش از HR خونده بشه
     db.add(m.Specialist(specialistId="S3", skills="inspection", userId="u_eng"))
@@ -151,6 +156,7 @@ def seed():
                        validUntil=now + timedelta(days=180), status="active",
                        versionId="V-DEMO1", authorisedBy="u_pm")])
     db.commit()
+
     db.close()
     print("Seed data added")
 

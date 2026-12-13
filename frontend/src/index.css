@@ -49,3 +49,6 @@ input, textarea {
 }
 small { display: block; color: #52606d; margin: 4px 0; }
 form.card button, .card > button { margin-top: 8px; }
+
+.msg.warn { background: #fff1b8; }
+.msg small { display: block; }

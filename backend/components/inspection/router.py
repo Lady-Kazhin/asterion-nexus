@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -12,6 +12,7 @@ from components.integration.service import IntegrationService
 router = APIRouter(prefix="/inspections", tags=["Inspection Management"])
 
 
+# ---------- شکل داده‌هایی که از کلاینت میان (بدنه‌ی JSON) ----------
 class DownloadRequest(BaseModel):
     engineerId: str
 
@@ -25,14 +26,28 @@ class StepRequest(BaseModel):
     downloadId: Optional[str] = None
 
 
+class SubmissionRequest(BaseModel):
+    submissionId: str
+    userId: str
+    downloadId: Optional[str] = None
+    stepIds: List[str]
+
+
+class SignRequest(BaseModel):
+    signerId: str
+    signatureReference: str
+
+
+# ---------- اتصال سرویس‌ها به هم ----------
 def make_service(db: Session) -> InspectionService:
-    # سرویس‌ها رو به هم وصل می‌کنیم (همون مسیر خط‌چین‌های دیاگرام)
+    # همون مسیر خط‌چین‌های دیاگرام
     integration = IntegrationService(db)
     access = AccessService(db, integration)
     documents = DocumentService(db, access, integration)
     return InspectionService(db, documents, access, integration)
 
 
+# ---------- آدرس‌های API ----------
 @router.post("/{inspectionId}/download")
 def download_inspection(inspectionId: str, req: DownloadRequest,
                         db: Session = Depends(get_db)):
@@ -44,6 +59,23 @@ def record_step(inspectionId: str, req: StepRequest, db: Session = Depends(get_d
     return make_service(db).recordInspectionStep(
         inspectionId, req.stepId, req.userId, req.versionId,
         req.observations, req.completedAt, req.downloadId)
+
+
+@router.post("/{inspectionId}/submissions")
+def submit_inspection(inspectionId: str, req: SubmissionRequest,
+                      db: Session = Depends(get_db)):
+    return make_service(db).submitInspection(req.submissionId, inspectionId, req.userId,
+                                             req.downloadId, req.stepIds)
+
+
+@router.get("/{inspectionId}/reports")
+def get_reports(inspectionId: str, userId: str, db: Session = Depends(get_db)):
+    return make_service(db).getReports(inspectionId, userId)
+
+
+@router.post("/reports/{reportVersionId}/sign")
+def sign_report(reportVersionId: str, req: SignRequest, db: Session = Depends(get_db)):
+    return make_service(db).signReport(reportVersionId, req.signerId, req.signatureReference)
 
 
 @router.get("/{inspectionId}")
