@@ -64,4 +64,7 @@ export const api = {
   // ----- شبیه‌سازی پیام سیستم پروژه -----
   setAssignmentStatus: (authorisationId, status) =>
     post(`/integration/assignments/${authorisationId}/status`, { status }),
+  
+  // ----- گزارش تصمیم‌های دسترسی -----
+  getAccessLog: (viewerId) => request(`/access/log?viewerId=${viewerId}`),
 };
