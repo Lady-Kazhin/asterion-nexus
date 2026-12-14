@@ -33,3 +33,13 @@ class IInspectionService(ABC):
     @abstractmethod
     def getReports(self, inspectionId: str, userId: str) -> dict:
         """نسخه‌های گزارش یک بازرسی"""
+
+        
+    @abstractmethod
+    def getSyncReviews(self, inspectionId: str, userId: str) -> dict:
+        """لیست بازبینی‌های یک بازرسی"""
+
+    @abstractmethod
+    def reviewSyncConflict(self, reviewId: str, reviewerId: str,
+                           decision: str, reason: str) -> dict:
+        """تصمیم سرپرست درباره‌ی یک ارسال مشکل‌دار"""

@@ -54,3 +54,16 @@ class AccessPermission(Base):
     # اگه خالی باشه یعنی دسترسی به کل پروژه، نه یه سند خاص
     documentId: Mapped[Optional[str]] = mapped_column(
         ForeignKey("document.documentId"), nullable=True)
+    
+    
+
+class AccessDecision(Base):
+    __tablename__ = "access_decision"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    decidedAt: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    userId: Mapped[str] = mapped_column(String)
+    projectId: Mapped[str] = mapped_column(String)
+    action: Mapped[str] = mapped_column(String)
+    documentId: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    decision: Mapped[str] = mapped_column(String)     # granted / denied / pending
+    reason: Mapped[str] = mapped_column(String)

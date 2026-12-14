@@ -81,3 +81,21 @@ def sign_report(reportVersionId: str, req: SignRequest, db: Session = Depends(ge
 @router.get("/{inspectionId}")
 def get_inspection(inspectionId: str, userId: str, db: Session = Depends(get_db)):
     return make_service(db).getInspection(inspectionId, userId)
+
+
+
+class ReviewRequest(BaseModel):
+    reviewerId: str
+    decision: str      # accept یا consolidate
+    reason: str
+
+
+@router.get("/{inspectionId}/sync-reviews")
+def get_sync_reviews(inspectionId: str, userId: str, db: Session = Depends(get_db)):
+    return make_service(db).getSyncReviews(inspectionId, userId)
+
+
+@router.post("/sync-reviews/{reviewId}/decision")
+def review_sync_conflict(reviewId: str, req: ReviewRequest, db: Session = Depends(get_db)):
+    return make_service(db).reviewSyncConflict(reviewId, req.reviewerId,
+                                               req.decision, req.reason)

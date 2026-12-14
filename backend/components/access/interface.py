@@ -8,4 +8,8 @@ class IAccessService(ABC):
     @abstractmethod
     def checkAccess(self, userId: str, projectId: str, action: str,
                     documentId: Optional[str] = None) -> dict:
-        """نتیجه: granted / denied / pending همراه با دلیل"""
+        """نتیجه: granted / denied / pending همراه با دلیل (و ثبت تصمیم)"""
+
+    @abstractmethod
+    def getRecentDecisions(self, viewerId: str, limit: int = 20) -> dict:
+        """آخرین تصمیم‌های دسترسی (فقط برای سرپرست)"""

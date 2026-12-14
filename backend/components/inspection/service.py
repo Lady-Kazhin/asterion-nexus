@@ -1,12 +1,11 @@
 import uuid
 from datetime import datetime, timedelta, time
-from typing import Optional
+from typing import List, Optional
 from sqlalchemy.orm import Session
 from components.inspection.interface import IInspectionService
 from components.document.interface import IDocumentService
 from components.access.interface import IAccessService
 from components.integration.interface import IIntegrationService
-from typing import List
 from models import (Inspection, InspectionDownload, InspectionStep,
                     AssignmentAuthorisation, ReportVersion, SignedReport,
                     InspectionSubmission, SyncReview, UserAccount)
@@ -14,6 +13,7 @@ from models.inspection import (download_version, download_certification,
                                download_site_approval, download_exception,
                                step_certification, report_version_step,
                                sync_review_step)
+
 # فرض طراحی: حداکثر مدت کار آفلاین بعد از هر دانلود
 OFFLINE_DAYS = 7
 
@@ -34,13 +34,16 @@ class InspectionService(IInspectionService):
         reply.update(extra)
         return reply
 
-    def _assignment(self, userId, projectId, siteId, at):
-        # مأموریت فعالی که این مهندس رو برای این سایت و زمان مجاز می‌کنه
+    def _assignment(self, userId, projectId, siteId, at, evidence=False):
+        # مأموریتی که این مهندس رو برای این سایت و زمان مجاز می‌کنه.
+        # برای مرحله‌ی دیررسیده‌ی آفلاین (evidence=True)، تعلیق بعدی مانع ثبت نمی‌شه
+        # و موقع ارسال توی بازبینی دیده می‌شه
+        statuses = ("active", "suspended") if evidence else ("active",)
         return (self.db.query(AssignmentAuthorisation)
                 .filter(AssignmentAuthorisation.assignedEngineer == userId,
                         AssignmentAuthorisation.projectId == projectId,
                         AssignmentAuthorisation.siteId == siteId,
-                        AssignmentAuthorisation.status == "active",
+                        AssignmentAuthorisation.status.in_(statuses),
                         AssignmentAuthorisation.validFrom <= at,
                         AssignmentAuthorisation.validUntil >= at).first())
 
@@ -170,9 +173,13 @@ class InspectionService(IInspectionService):
                 return self._reply("rejected",
                                    "This procedure version was not part of the download")
 
+        # مرحله‌ی دیررسیده‌ی آفلاین (بیشتر از ۳۰ ثانیه قبل) با قانون «شواهد» بررسی می‌شه:
+        # تعلیق یا اصلاحیه‌ی بعدی مانع ثبت نمی‌شه و موقع ارسال دیده می‌شه
+        late = bool(downloadId) and completedAt < datetime.now() - timedelta(seconds=30)
+
         # مأموریت و گواهی در لحظه‌ی انجام مرحله
         assignment = self._assignment(userId, inspection.projectId,
-                                      inspection.siteId, completedAt)
+                                      inspection.siteId, completedAt, evidence=late)
         if not assignment:
             return self._reply("rejected",
                                "No valid assignment for this engineer at the time of the step")
@@ -181,7 +188,8 @@ class InspectionService(IInspectionService):
             return self._reply("rejected", "No valid certification at the time of the step")
 
         # روش: تأیید سایت یا استثنای معتبر (از کامپوننت Document)
-        basis = self.documents.checkProcedureForSite(versionId, inspection.siteId, completedAt)
+        basis = self.documents.checkProcedureForSite(versionId, inspection.siteId,
+                                                     completedAt, forEvidence=late)
         if not basis["valid"]:
             return self._reply("rejected", basis["reason"])
 
@@ -227,7 +235,6 @@ class InspectionService(IInspectionService):
                                    "downloadId": s.downloadId,
                                    "completedBy": s.completedBy} for s in steps])
 
-    
     # ---------------- ارسال بازرسی بعد از اتصال ----------------
     def submitInspection(self, submissionId, inspectionId, userId, downloadId,
                          stepIds) -> dict:
@@ -395,3 +402,102 @@ class InspectionService(IInspectionService):
                 "submissionId": submission.submissionId if submission else None,
                 "submissionStatus": submission.status if submission else None})
         return self._reply("ok", "OK", reports=result)
+
+    # ---------------- لیست بازبینی‌ها ----------------
+    def getSyncReviews(self, inspectionId, userId) -> dict:
+        inspection = self.db.get(Inspection, inspectionId)
+        if not inspection:
+            return self._reply("rejected", "Inspection not found")
+        access = self.access.checkAccess(userId, inspection.projectId, "read")
+        if access["decision"] != "granted":
+            return self._reply(access["decision"], access["reason"], reviews=[])
+
+        rows = (self.db.query(SyncReview)
+                .filter(SyncReview.inspectionId == inspectionId)
+                .order_by(SyncReview.checkedAt).all())
+        reviews = []
+        for r in rows:
+            step_ids = [row.stepId for row in self.db.execute(
+                sync_review_step.select().where(sync_review_step.c.reviewId == r.reviewId))]
+            reviews.append({"reviewId": r.reviewId, "submissionId": r.submissionId,
+                            "guidanceChanged": r.guidanceChanged,
+                            "assignmentChanged": r.assignmentChanged,
+                            "decision": r.decision, "reason": r.reason,
+                            "reviewedBy": r.reviewedBy, "stepIds": step_ids})
+        return self._reply("ok", "OK", reviews=reviews)
+
+    # ---------------- تصمیم بازبین ----------------
+    def reviewSyncConflict(self, reviewId, reviewerId, decision, reason) -> dict:
+        review = self.db.get(SyncReview, reviewId)
+        if not review:
+            return self._reply("rejected", "Review not found")
+        if review.decision is not None:
+            return self._reply("rejected", "This review already has a decision")
+        if decision not in ("accept", "consolidate"):
+            return self._reply("rejected", "Decision must be 'accept' or 'consolidate'")
+        if not reason.strip():
+            return self._reply("rejected", "A reason is required")
+
+        reviewer = self.db.get(UserAccount, reviewerId)
+        if not reviewer or reviewer.role != "Supervisor":
+            return self._reply("rejected", "Only an authorised supervisor can review this")
+        error = self._check_identity(reviewerId)
+        if error:
+            return error
+        inspection = self.db.get(Inspection, review.inspectionId)
+        access = self.access.checkAccess(reviewerId, inspection.projectId, "write")
+        if access["decision"] != "granted":
+            return self._reply("rejected", "No permission: " + access["reason"])
+
+        # استقلال بازبین: نباید خودش اون مرحله‌ها رو انجام داده باشه
+        submission = self.db.get(InspectionSubmission, review.submissionId)
+        report_step_ids = [row.stepId for row in self.db.execute(
+            report_version_step.select().where(
+                report_version_step.c.reportVersionId == submission.reportVersionId))]
+        authors = {s.completedBy for s in self.db.query(InspectionStep)
+                   .filter(InspectionStep.stepId.in_(report_step_ids)).all()}
+        if reviewerId in authors:
+            return self._reply("rejected",
+                               "A reviewer cannot review steps they completed themselves")
+
+        new_report_id = None
+        signature_required = False
+        if decision == "consolidate":
+            # همه‌ی مرحله‌های بازرسی (از همه‌ی تیم‌ها) توی یه نسخه‌ی جدید
+            all_steps = (self.db.query(InspectionStep)
+                         .filter(InspectionStep.inspectionId == review.inspectionId)
+                         .order_by(InspectionStep.completedAt).all())
+            new_report = ReportVersion(reportVersionId="RV-" + uuid.uuid4().hex[:8],
+                                       inspectionId=review.inspectionId,
+                                       derivedFromId=submission.reportVersionId)
+            self.db.add(new_report)
+            self.db.flush()
+            for s in all_steps:
+                self.db.execute(report_version_step.insert().values(
+                    reportVersionId=new_report.reportVersionId, stepId=s.stepId))
+            new_report_id = new_report.reportVersionId
+
+            # آیا نسخه‌ای از این زنجیره قبلاً امضا شده؟ پس امضای جدید لازمه
+            cursor = submission.reportVersionId
+            while cursor and not signature_required:
+                signature_required = (self.db.query(SignedReport)
+                                      .filter(SignedReport.reportVersionId == cursor)
+                                      .first() is not None)
+                parent = self.db.get(ReportVersion, cursor)
+                cursor = parent.derivedFromId if parent else None
+
+        # مدارک اصلی دست‌نخورده می‌مونن؛ فقط تصمیم و دلیل اضافه می‌شه
+        review.decision = decision
+        review.reviewedBy = reviewerId
+        review.reason = (review.reason or "") + " | Reviewer: " + reason
+        submission.status = "accepted" if decision == "accept" else "consolidated"
+
+        still_pending = (self.db.query(SyncReview)
+                         .filter(SyncReview.inspectionId == review.inspectionId,
+                                 SyncReview.reviewId != reviewId,
+                                 SyncReview.decision.is_(None)).first())
+        inspection.syncStatus = "needs_review" if still_pending else "synced"
+        self.db.commit()
+        return self._reply("ok", "Review decision recorded", decision=decision,
+                           newReportVersionId=new_report_id,
+                           newSignatureRequired=signature_required)

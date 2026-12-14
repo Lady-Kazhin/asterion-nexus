@@ -82,6 +82,7 @@ def seed():
     permit("u_rev", "P1", ("read",))
     permit("u_rev2", "P1", ("read",))
     permit("u_client", "P1", ("read",))
+    permit("u_sup", "P1", ("read", "write"))
     for pid in ("P1", "P2", "P3"):
         permit("u_steward", pid, ("read", "write"))
     db.commit()
